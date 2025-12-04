@@ -55,8 +55,11 @@ defmodule AshOban.Transformers.DefineSchedulers do
   end
 
   defp define_scheduler(resource, scheduler_module_name, trigger, dsl) do
+    # For cross-domain triggers, query the target resource; otherwise query the trigger resource
+    effective_resource = trigger.target || resource
+
     domain = AshOban.Info.oban_domain!(dsl)
-    primary_key = Ash.Resource.Info.primary_key(dsl)
+    primary_key = Ash.Resource.Info.primary_key(effective_resource)
 
     pro? = AshOban.Info.pro?()
 
@@ -108,10 +111,11 @@ defmodule AshOban.Transformers.DefineSchedulers do
 
     pipeline =
       quote do
-        resource
+        unquote(effective_resource)
         |> Ash.Query.select(unquote(primary_key))
         |> then(fn query ->
-          tenant_attribute = Ash.Resource.Info.multitenancy_attribute(unquote(resource))
+          tenant_attribute =
+            Ash.Resource.Info.multitenancy_attribute(unquote(effective_resource))
 
           if tenant_attribute do
             Ash.Query.ensure_selected(query, tenant_attribute)
