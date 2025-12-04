@@ -59,7 +59,16 @@ defmodule AshOban.Transformers.DefineSchedulers do
     effective_resource = trigger.target || resource
 
     domain = AshOban.Info.oban_domain!(dsl)
-    primary_key = Ash.Resource.Info.primary_key(effective_resource)
+    # Don't call Ash.Resource.Info.primary_key at compile time on cross-domain targets
+    # to avoid circular dependencies - defer to runtime in the pipeline
+    primary_key =
+      if trigger.target do
+        # Will be resolved at runtime in the generated code
+        quote do: Ash.Resource.Info.primary_key(unquote(effective_resource))
+      else
+        # Same resource, safe to get from DSL at compile time
+        Ash.Resource.Info.primary_key(dsl)
+      end
 
     pro? = AshOban.Info.pro?()
 
@@ -114,8 +123,8 @@ defmodule AshOban.Transformers.DefineSchedulers do
         unquote(effective_resource)
         |> Ash.Query.select(unquote(primary_key))
         |> then(fn query ->
-          tenant_attribute =
-            Ash.Resource.Info.multitenancy_attribute(unquote(effective_resource))
+          # Get tenant attribute at runtime to avoid compile-time circular dependencies
+          tenant_attribute = Ash.Resource.Info.multitenancy_attribute(unquote(effective_resource))
 
           if tenant_attribute do
             Ash.Query.ensure_selected(query, tenant_attribute)
