@@ -145,4 +145,48 @@ defmodule AshOban.Verifiers.VerifyTargetTest do
       end
     end
   end
+
+  describe "Task 1.5: Comprehensive integration tests" do
+    test "allows cross-domain trigger with valid configuration (fixture)" do
+      # Fixtures should compile without errors
+      triggers = AshOban.Info.oban_triggers(AshOban.Test.TargetTrigger.Orders.Order)
+
+      assert [trigger] = triggers
+      assert trigger.name == :notify_low_stock
+      assert trigger.target == AshOban.Test.TargetTrigger.Inventory.Product
+      assert trigger.action == :notify_low_stock
+
+      assert trigger.worker_module_name ==
+               AshOban.Test.TargetTrigger.Orders.Order.NotifyLowStockWorker
+    end
+
+    test "target resource exists and is a valid Ash resource" do
+      trigger =
+        AshOban.Test.TargetTrigger.Orders.Order
+        |> AshOban.Info.oban_triggers()
+        |> List.first()
+
+      # Target should be a module
+      assert is_atom(trigger.target)
+
+      # Target should be loadable
+      assert Code.ensure_loaded?(trigger.target)
+
+      # Target should be an Ash resource with a domain
+      domain = Ash.Resource.Info.domain(trigger.target)
+      assert is_atom(domain)
+      assert domain == AshOban.Test.TargetTrigger.Inventory
+    end
+
+    test "action exists on trigger resource, not target resource" do
+      order_actions = Ash.Resource.Info.actions(AshOban.Test.TargetTrigger.Orders.Order)
+      product_actions = Ash.Resource.Info.actions(AshOban.Test.TargetTrigger.Inventory.Product)
+
+      # Action should exist on Order (trigger resource)
+      assert Enum.any?(order_actions, fn action -> action.name == :notify_low_stock end)
+
+      # Action should NOT exist on Product (target resource)
+      refute Enum.any?(product_actions, fn action -> action.name == :notify_low_stock end)
+    end
+  end
 end
