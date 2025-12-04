@@ -644,7 +644,8 @@ defmodule AshOban do
     imports: [AshOban.Changes.BuiltinChanges],
     verifiers: [
       AshOban.Verifiers.VerifyModuleNames,
-      AshOban.Verifiers.VerifyUseTenantFromRecord
+      AshOban.Verifiers.VerifyUseTenantFromRecord,
+      AshOban.Verifiers.VerifyTarget
     ],
     transformers: [
       AshOban.Transformers.SetDefaults,
