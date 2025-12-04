@@ -23,7 +23,7 @@ defmodule AshOban.Test.TargetTrigger.Inventory.Product do
 
   attributes do
     uuid_primary_key :id
-    attribute :stock_level, :integer
+    attribute :stock_level, :integer, public?: true
   end
 
   actions do
@@ -57,8 +57,9 @@ defmodule AshOban.Test.TargetTrigger.Orders.Order do
       trigger :notify_low_stock do
         target(AshOban.Test.TargetTrigger.Inventory.Product)
         action :notify_low_stock
-        scheduler_cron false
+        scheduler_cron "* * * * *"
         worker_module_name AshOban.Test.TargetTrigger.Orders.Order.NotifyLowStockWorker
+        scheduler_module_name AshOban.Test.TargetTrigger.Orders.Order.NotifyLowStockScheduler
       end
     end
   end

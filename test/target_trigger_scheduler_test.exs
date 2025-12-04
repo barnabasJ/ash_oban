@@ -10,6 +10,16 @@ defmodule AshOban.TargetTriggerSchedulerTest do
   alias AshOban.Test.TargetTrigger.Inventory.Product
   alias AshOban.Test.TargetTrigger.Orders.Order
 
+  setup_all do
+    AshOban.Test.Repo.start_link()
+
+    Oban.start_link(
+      AshOban.config([AshOban.Test.TargetTrigger.Orders], Application.get_env(:ash_oban, :oban))
+    )
+
+    :ok
+  end
+
   setup do
     # Clean up any existing jobs
     Oban.delete_all_jobs(Oban.Job)
@@ -26,22 +36,17 @@ defmodule AshOban.TargetTriggerSchedulerTest do
       assert trigger.scheduler != nil
     end
 
-    @tag :skip
     test "scheduler queries target resource when specified" do
       # Create products in Inventory domain
-      product1 = Ash.create!(Product, %{stock_level: 5})
-      product2 = Ash.create!(Product, %{stock_level: 15})
+      _product1 = Ash.create!(Product, %{stock_level: 5})
+      _product2 = Ash.create!(Product, %{stock_level: 15})
 
-      # Get the trigger and scheduler
-      [trigger] = AshOban.Info.oban_triggers(Order)
-      scheduler_module = trigger.scheduler
+      # Run the scheduler for this trigger
+      # This should query the Product resource (target), not the Order resource
+      result = AshOban.Test.schedule_and_run_triggers({Order, :notify_low_stock})
 
-      # Manually run the scheduler
-      # Note: This will fail until we implement the effective resource logic
-      assert {:ok, jobs_scheduled} = apply(scheduler_module, :schedule, [[]])
-
-      # Should create jobs (at least for product1 if there's a where clause)
-      assert jobs_scheduled >= 0
+      # Should successfully schedule and run jobs for the products
+      assert %{success: _count} = result
     end
   end
 end
