@@ -14,7 +14,7 @@ defmodule AshOban.TargetTriggerDslTest do
 
   describe "Task 1.2: DSL target option" do
     defmodule TestDomain do
-      use Ash.Domain, extensions: []
+      use Ash.Domain, extensions: [], validate_config_inclusion?: false
 
       resources do
         allow_unregistered? true
@@ -70,6 +70,7 @@ defmodule AshOban.TargetTriggerDslTest do
               target(AshOban.TargetTriggerDslTest.OtherResource)
               action :test_action
               scheduler_cron false
+              worker_module_name AshOban.Test.DslTestWorker
             end
           end
         end

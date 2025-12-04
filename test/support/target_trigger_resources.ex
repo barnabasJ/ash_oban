@@ -4,7 +4,7 @@
 
 defmodule AshOban.Test.TargetTrigger.Inventory do
   @moduledoc false
-  use Ash.Domain
+  use Ash.Domain, validate_config_inclusion?: false
 
   resources do
     resource AshOban.Test.TargetTrigger.Inventory.Product
@@ -34,7 +34,7 @@ end
 
 defmodule AshOban.Test.TargetTrigger.Orders do
   @moduledoc false
-  use Ash.Domain
+  use Ash.Domain, validate_config_inclusion?: false
 
   resources do
     resource AshOban.Test.TargetTrigger.Orders.Order

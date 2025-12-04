@@ -6,7 +6,7 @@ defmodule AshOban.Verifiers.VerifyTargetTest do
   use ExUnit.Case
 
   defmodule TestDomain do
-    use Ash.Domain
+    use Ash.Domain, validate_config_inclusion?: false
 
     resources do
       allow_unregistered? true
@@ -62,6 +62,7 @@ defmodule AshOban.Verifiers.VerifyTargetTest do
             trigger :test do
               action :test_action
               scheduler_cron false
+              worker_module_name AshOban.Test.NoTargetWorker
             end
           end
         end
@@ -101,6 +102,7 @@ defmodule AshOban.Verifiers.VerifyTargetTest do
               target(AshOban.Verifiers.VerifyTargetTest.ValidTarget)
               action :test_action
               scheduler_cron false
+              worker_module_name AshOban.Test.ValidTargetWorker
             end
           end
         end
