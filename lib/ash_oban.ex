@@ -46,7 +46,8 @@ defmodule AshOban do
             on_error: atom,
             on_error_fails_job?: boolean(),
             shared_context?: boolean(),
-            use_tenant_from_record?: boolean()
+            use_tenant_from_record?: boolean(),
+            target: module() | nil
           }
 
     defstruct [
@@ -88,6 +89,7 @@ defmodule AshOban do
       :log_errors?,
       :shared_context?,
       :use_tenant_from_record?,
+      :target,
       :__identifier__,
       :__spark_metadata__
     ]
