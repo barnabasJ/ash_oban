@@ -328,6 +328,36 @@ defmodule AshOban do
         If not specified, inherits the global `use_tenant_from_record?` setting from the `oban` section.
         """
       ],
+      target: [
+        type: :module,
+        doc: """
+        The target resource module to query for this trigger. When specified,
+        the scheduler will query this resource instead of the resource where
+        the trigger is defined. This enables cross-domain reactive patterns.
+
+        The target resource must be a valid Ash resource with a compatible
+        primary key type. The action will still be executed on the resource
+        where the trigger is defined.
+
+        ## Example
+
+            oban do
+              triggers do
+                trigger :react_to_low_stock do
+                  target MyApp.Inventory.Product
+                  action :notify_low_stock
+                  where expr(stock_level < 10)
+                  scheduler_cron "*/5 * * * *"
+                end
+              end
+            end
+
+        In this example, the trigger is defined in the Orders domain but queries
+        products from the Inventory domain. The scheduler will query
+        `MyApp.Inventory.Product` records, but the `:notify_low_stock` action
+        will be executed on the resource where the trigger is defined.
+        """
+      ],
       worker_opts: [
         type: :keyword_list,
         default: [],
