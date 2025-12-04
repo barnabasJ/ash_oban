@@ -856,16 +856,33 @@ defmodule AshOban do
           args
       end
 
-    %{
-      primary_key: validate_primary_key(Map.take(record, primary_key), resource),
-      metadata: metadata,
-      action_arguments: opts[:action_arguments] || %{},
-      tenant: tenant
-    }
-    |> AshOban.store_actor(opts[:actor], trigger.actor_persister)
-    |> then(&Map.merge(extra_args, &1))
-    |> then(&Map.merge(opts[:args] || %{}, &1))
-    |> trigger.worker.new(oban_job_opts)
+    args =
+      %{
+        primary_key: validate_primary_key(Map.take(record, primary_key), resource),
+        metadata: metadata,
+        action_arguments: opts[:action_arguments] || %{},
+        tenant: tenant
+      }
+      |> AshOban.store_actor(opts[:actor], trigger.actor_persister)
+      |> then(&Map.merge(extra_args, &1))
+      |> then(&Map.merge(opts[:args] || %{}, &1))
+
+    # For cross-domain triggers, add metadata to help worker identify resources
+    # The record's resource might be different from where the trigger is defined
+    args =
+      if trigger.target && trigger.target == resource do
+        # Cross-domain trigger: record is from target, trigger defined elsewhere
+        # Note: We don't have direct access to the trigger_resource here,
+        # but the worker can look it up from the trigger configuration
+        Map.merge(args, %{
+          "target_resource" => inspect(resource),
+          "target_primary_key" => args.primary_key
+        })
+      else
+        args
+      end
+
+    trigger.worker.new(args, oban_job_opts)
   end
 
   defp validate_primary_key(map, resource) do
