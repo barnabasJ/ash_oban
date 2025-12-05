@@ -55,11 +55,11 @@ defmodule AshOban.Transformers.DefineSchedulers do
   end
 
   defp define_scheduler(resource, scheduler_module_name, trigger, dsl) do
-    # For cross-domain triggers, query the target resource; otherwise query the trigger resource
+    # For triggers with target option, query the target resource; otherwise query the trigger resource
     effective_resource = trigger.target || resource
 
     domain = AshOban.Info.oban_domain!(dsl)
-    # Don't call Ash.Resource.Info.primary_key at compile time on cross-domain targets
+    # Don't call Ash.Resource.Info.primary_key at compile time on target resources
     # to avoid circular dependencies - defer to runtime in the pipeline
     primary_key =
       if trigger.target do
@@ -923,7 +923,7 @@ defmodule AshOban.Transformers.DefineSchedulers do
                 unquote(trigger.debug?)
               )
 
-              # For cross-domain triggers, read the target record
+              # For triggers with target option, read the target record
               target_record =
                 if args["target_resource"] && args["target_primary_key"] do
                   target_resource = Module.concat([args["target_resource"]])
@@ -968,7 +968,7 @@ defmodule AshOban.Transformers.DefineSchedulers do
                   nil
                 end
 
-              # If this is a cross-domain trigger and the target record no longer exists, cancel the job
+              # If this trigger has a target and the target record no longer exists, cancel the job
               if args["target_resource"] && is_nil(target_record) do
                 AshOban.debug(
                   "Target record no longer exists for #{unquote(inspect(resource))}.#{unquote(trigger.name)}",
@@ -1024,7 +1024,7 @@ defmodule AshOban.Transformers.DefineSchedulers do
             |> Map.merge(action_input)
             |> Map.merge(primary_key)
 
-          # For cross-domain triggers, add the target record to the input
+          # For triggers with target option, add the target record to the input
           if target_record do
             Map.put(input, :target, target_record)
           else

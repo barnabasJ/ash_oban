@@ -333,7 +333,8 @@ defmodule AshOban do
         doc: """
         The target resource module to query for this trigger. When specified,
         the scheduler will query this resource instead of the resource where
-        the trigger is defined. This enables cross-domain reactive patterns.
+        the trigger is defined. This allows triggers to react to changes in
+        different resources (either within the same domain or across domains).
 
         The target resource must be a valid Ash resource with a compatible
         primary key type. The action will still be executed on the resource
@@ -752,18 +753,18 @@ defmodule AshOban do
 
   ## Usage
 
-  For regular triggers (target resource same as trigger resource):
+  For regular triggers (same resource):
 
       AshOban.run_trigger(product, :process_low_stock)
 
-  For cross-domain triggers (target resource different from trigger resource):
+  For triggers with a target resource (different from trigger's resource):
 
       # Trigger defined on Order, but targets Product records
       AshOban.run_trigger(Order, :notify_low_stock, target: product)
 
   ## Options
 
-  - `:target` - (Cross-domain only) The target record to process
+  - `:target` - The target record to process (for triggers with target option)
   - Other options are passed through to `build_trigger/3`
   """
   def run_trigger(record_or_resource, trigger_name_or_struct, opts \\ [])
@@ -792,18 +793,18 @@ defmodule AshOban do
 
   ## Usage
 
-  For regular triggers (target resource same as trigger resource):
+  For regular triggers (same resource):
 
       AshOban.run_triggers([product1, product2], :process_low_stock)
 
-  For cross-domain triggers (target resource different from trigger resource):
+  For triggers with a target resource (different from trigger's resource):
 
       # Trigger defined on Order, but targets Product records
       AshOban.run_triggers(Order, :notify_low_stock, targets: [product1, product2])
 
   ## Options
 
-  - `:targets` - (Cross-domain only) The target records to process
+  - `:targets` - The target records to process (for triggers with target option)
   - Other options are passed through to `build_trigger/3`
   """
   def run_triggers(records_or_resource, trigger_name_or_struct, opts \\ [])
@@ -919,11 +920,11 @@ defmodule AshOban do
       |> then(&Map.merge(extra_args, &1))
       |> then(&Map.merge(opts[:args] || %{}, &1))
 
-    # For cross-domain triggers, add metadata to help worker identify resources
+    # For triggers with target option, add metadata to help worker identify resources
     # The record's resource might be different from where the trigger is defined
     args =
       if trigger.target && trigger.target == resource do
-        # Cross-domain trigger: record is from target, trigger defined elsewhere
+        # Target trigger: record is from target resource, trigger defined elsewhere
         # Convert primary_key map to string keys for proper JSON serialization
         target_primary_key =
           args.primary_key

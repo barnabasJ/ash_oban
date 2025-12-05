@@ -4,12 +4,12 @@
 
 defmodule AshOban.Verifiers.VerifyTarget do
   @moduledoc """
-  Verifies that cross-domain trigger configurations are valid.
+  Verifies that trigger target configurations are valid.
 
   Checks:
   - Target is a valid Ash resource (if specified)
   - Target resource exists and is loaded
-  - Action is defined on trigger resource
+  - Action is defined on the resource where the trigger is declared
   """
   use Spark.Dsl.Verifier
 
@@ -52,7 +52,7 @@ defmodule AshOban.Verifiers.VerifyTarget do
          path: [:oban, :triggers, trigger.name],
          message:
            "Action :#{trigger.action} not found on resource #{inspect(module)}. " <>
-             "Cross-domain triggers must define the action on the resource where the trigger is declared."
+             "Triggers with target option must define the action on the resource where the trigger is declared."
        )}
     end
   end

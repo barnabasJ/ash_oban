@@ -26,12 +26,12 @@ defmodule AshOban.TargetTriggerApiTest do
     :ok
   end
 
-  describe "Phase 5: Public API for cross-domain triggers" do
-    test "run_trigger works with new cross-domain API" do
+  describe "Phase 5: Public API for target triggers" do
+    test "run_trigger works with target trigger API" do
       # Create a product
       product = Ash.create!(Product, %{stock_level: 5})
 
-      # Use the new API: specify resource where trigger is defined, pass target
+      # Specify resource where trigger is defined, pass target
       job = AshOban.run_trigger(Order, :notify_low_stock, target: product)
 
       # Verify job was created correctly
@@ -43,12 +43,12 @@ defmodule AshOban.TargetTriggerApiTest do
       assert :ok = perform_job(trigger.worker, job.args)
     end
 
-    test "run_triggers works with new cross-domain API" do
+    test "run_triggers works with target trigger API" do
       # Create multiple products
       product1 = Ash.create!(Product, %{stock_level: 5})
       product2 = Ash.create!(Product, %{stock_level: 3})
 
-      # Use the new API: specify resource where trigger is defined, pass targets
+      # Specify resource where trigger is defined, pass targets
       jobs = AshOban.run_triggers(Order, :notify_low_stock, targets: [product1, product2])
 
       # Verify both jobs were created
