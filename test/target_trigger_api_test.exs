@@ -27,34 +27,29 @@ defmodule AshOban.TargetTriggerApiTest do
   end
 
   describe "Phase 5: Public API for cross-domain triggers" do
-    test "run_trigger works with target records directly" do
+    test "run_trigger works with new cross-domain API" do
       # Create a product
       product = Ash.create!(Product, %{stock_level: 5})
 
-      # Get the trigger from Order resource
-      trigger = AshOban.Info.oban_trigger(Order, :notify_low_stock)
-
-      # Use run_trigger with the target record
-      job = AshOban.run_trigger(product, trigger)
+      # Use the new API: specify resource where trigger is defined, pass target
+      job = AshOban.run_trigger(Order, :notify_low_stock, target: product)
 
       # Verify job was created correctly
       assert job.args["target_resource"] == "AshOban.Test.TargetTrigger.Inventory.Product"
       assert job.args["target_primary_key"]["id"] == product.id
 
       # Run the job to verify it works end-to-end
+      trigger = AshOban.Info.oban_trigger(Order, :notify_low_stock)
       assert :ok = perform_job(trigger.worker, job.args)
     end
 
-    test "run_triggers works with multiple target records" do
+    test "run_triggers works with new cross-domain API" do
       # Create multiple products
       product1 = Ash.create!(Product, %{stock_level: 5})
       product2 = Ash.create!(Product, %{stock_level: 3})
 
-      # Get the trigger from Order resource
-      trigger = AshOban.Info.oban_trigger(Order, :notify_low_stock)
-
-      # Use run_triggers with multiple target records
-      jobs = AshOban.run_triggers([product1, product2], trigger)
+      # Use the new API: specify resource where trigger is defined, pass targets
+      jobs = AshOban.run_triggers(Order, :notify_low_stock, targets: [product1, product2])
 
       # Verify both jobs were created
       assert length(jobs) == 2
@@ -66,21 +61,27 @@ defmodule AshOban.TargetTriggerApiTest do
       end)
     end
 
-    test "build_trigger works with target records directly" do
+    test "run_trigger still works with old API (passing trigger struct)" do
       # Create a product
       product = Ash.create!(Product, %{stock_level: 5})
 
       # Get the trigger from Order resource
       trigger = AshOban.Info.oban_trigger(Order, :notify_low_stock)
 
-      # Use build_trigger with the target record (doesn't insert)
-      job_changeset = AshOban.build_trigger(product, trigger)
+      # Old API still works: pass record and trigger struct
+      job = AshOban.run_trigger(product, trigger)
 
-      # Verify job args include target metadata
-      assert job_changeset.changes.args["target_resource"] ==
-               "AshOban.Test.TargetTrigger.Inventory.Product"
+      # Verify job was created correctly
+      assert job.args["target_resource"] == "AshOban.Test.TargetTrigger.Inventory.Product"
+      assert job.args["target_primary_key"]["id"] == product.id
+    end
 
-      assert job_changeset.changes.args["target_primary_key"]["id"] == product.id
+    test "run_trigger raises error if trigger not found" do
+      product = Ash.create!(Product, %{stock_level: 5})
+
+      assert_raise ArgumentError, ~r/Trigger :nonexistent not found/, fn ->
+        AshOban.run_trigger(Order, :nonexistent, target: product)
+      end
     end
   end
 end

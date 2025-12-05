@@ -748,28 +748,80 @@ defmodule AshOban do
   end
 
   @doc """
-  Runs a specific trigger for the record provided.
+  Runs a specific trigger for a record.
+
+  ## Usage
+
+  For regular triggers (target resource same as trigger resource):
+
+      AshOban.run_trigger(product, :process_low_stock)
+
+  For cross-domain triggers (target resource different from trigger resource):
+
+      # Trigger defined on Order, but targets Product records
+      AshOban.run_trigger(Order, :notify_low_stock, target: product)
 
   ## Options
 
-  Options are passed through to `build_trigger/3` check its documentation
-  for the possible values
+  - `:target` - (Cross-domain only) The target record to process
+  - Other options are passed through to `build_trigger/3`
   """
-  def run_trigger(record, trigger, opts \\ []) do
+  def run_trigger(record_or_resource, trigger_name_or_struct, opts \\ [])
+
+  def run_trigger(resource, trigger_name, opts)
+      when is_atom(resource) and is_atom(trigger_name) do
+    target = Keyword.fetch!(opts, :target)
+    trigger = AshOban.Info.oban_trigger(resource, trigger_name)
+
+    unless trigger do
+      raise ArgumentError,
+            "Trigger #{inspect(trigger_name)} not found on resource #{inspect(resource)}"
+    end
+
+    run_trigger(target, trigger, Keyword.delete(opts, :target))
+  end
+
+  def run_trigger(record, trigger, opts) do
     record
     |> build_trigger(trigger, opts)
     |> Oban.insert!()
   end
 
   @doc """
-  Runs a specific trigger for the records provided.
+  Runs a specific trigger for multiple records.
+
+  ## Usage
+
+  For regular triggers (target resource same as trigger resource):
+
+      AshOban.run_triggers([product1, product2], :process_low_stock)
+
+  For cross-domain triggers (target resource different from trigger resource):
+
+      # Trigger defined on Order, but targets Product records
+      AshOban.run_triggers(Order, :notify_low_stock, targets: [product1, product2])
 
   ## Options
 
-  Options are passed through to `build_trigger/3` check its documentation
-  for the possible values
+  - `:targets` - (Cross-domain only) The target records to process
+  - Other options are passed through to `build_trigger/3`
   """
-  def run_triggers(records, trigger, opts \\ []) do
+  def run_triggers(records_or_resource, trigger_name_or_struct, opts \\ [])
+
+  def run_triggers(resource, trigger_name, opts)
+      when is_atom(resource) and is_atom(trigger_name) do
+    targets = Keyword.fetch!(opts, :targets)
+    trigger = AshOban.Info.oban_trigger(resource, trigger_name)
+
+    unless trigger do
+      raise ArgumentError,
+            "Trigger #{inspect(trigger_name)} not found on resource #{inspect(resource)}"
+    end
+
+    run_triggers(targets, trigger, Keyword.delete(opts, :targets))
+  end
+
+  def run_triggers(records, trigger, opts) do
     jobs =
       records
       |> Enum.map(&build_trigger(&1, trigger, opts))
