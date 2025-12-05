@@ -55,8 +55,20 @@ defmodule AshOban.Transformers.DefineSchedulers do
   end
 
   defp define_scheduler(resource, scheduler_module_name, trigger, dsl) do
+    # For triggers with target option, query the target resource; otherwise query the trigger resource
+    effective_resource = trigger.target || resource
+
     domain = AshOban.Info.oban_domain!(dsl)
-    primary_key = Ash.Resource.Info.primary_key(dsl)
+    # Don't call Ash.Resource.Info.primary_key at compile time on target resources
+    # to avoid circular dependencies - defer to runtime in the pipeline
+    primary_key =
+      if trigger.target do
+        # Will be resolved at runtime in the generated code
+        quote do: Ash.Resource.Info.primary_key(unquote(effective_resource))
+      else
+        # Same resource, safe to get from DSL at compile time
+        Ash.Resource.Info.primary_key(dsl)
+      end
 
     pro? = AshOban.Info.pro?()
 
@@ -108,10 +120,11 @@ defmodule AshOban.Transformers.DefineSchedulers do
 
     pipeline =
       quote do
-        resource
+        unquote(effective_resource)
         |> Ash.Query.select(unquote(primary_key))
         |> then(fn query ->
-          tenant_attribute = Ash.Resource.Info.multitenancy_attribute(unquote(resource))
+          # Get tenant attribute at runtime to avoid compile-time circular dependencies
+          tenant_attribute = Ash.Resource.Info.multitenancy_attribute(unquote(effective_resource))
 
           if tenant_attribute do
             Ash.Query.ensure_selected(query, tenant_attribute)
@@ -910,49 +923,113 @@ defmodule AshOban.Transformers.DefineSchedulers do
                 unquote(trigger.debug?)
               )
 
-              input =
-                build_input(
-                  args,
-                  unquote(Macro.escape(trigger.action_input || %{})),
-                  unquote(Macro.escape(trigger.read_metadata))
+              # For triggers with target option, read the target record
+              target_record =
+                if args["target_resource"] && args["target_primary_key"] do
+                  target_resource = Module.concat([args["target_resource"]])
+                  target_primary_key = args["target_primary_key"]
+
+                  target_domain =
+                    unquote(
+                      if trigger.target do
+                        Ash.Resource.Info.domain(trigger.target)
+                      else
+                        nil
+                      end
+                    )
+
+                  try do
+                    case Ash.get(target_resource, target_primary_key,
+                           authorize?: authorize?,
+                           actor: actor,
+                           tenant: tenant,
+                           domain: target_domain
+                         ) do
+                      {:ok, record} ->
+                        record
+
+                      {:error, %Ash.Error.Query.NotFound{}} ->
+                        nil
+
+                      {:error, error} ->
+                        raise Ash.Error.to_ash_error(error)
+                    end
+                  rescue
+                    error in [Ash.Error.Invalid] ->
+                      case error do
+                        %{errors: [%Ash.Error.Query.NotFound{} | _]} ->
+                          nil
+
+                        _ ->
+                          reraise error, __STACKTRACE__
+                      end
+                  end
+                else
+                  nil
+                end
+
+              # If this trigger has a target and the target record no longer exists, cancel the job
+              if args["target_resource"] && is_nil(target_record) do
+                AshOban.debug(
+                  "Target record no longer exists for #{unquote(inspect(resource))}.#{unquote(trigger.name)}",
+                  unquote(trigger.debug?)
                 )
 
-              unquote(resource)
-              |> Ash.ActionInput.new()
-              |> Ash.ActionInput.set_tenant(tenant)
-              |> Ash.ActionInput.set_context(
-                if unquote(trigger.shared_context?) do
-                  %{shared: %{private: %{ash_oban?: true}}}
-                else
-                  %{private: %{ash_oban?: true}}
-                end
-              )
-              |> Ash.ActionInput.for_action(
-                unquote(trigger.action),
-                input,
-                authorize?: authorize?,
-                actor: actor,
-                domain: unquote(domain),
-                skip_unknown_inputs: Map.keys(input)
-              )
-              |> Ash.run_action!()
+                {:cancel, :trigger_no_longer_applies}
+              else
+                input =
+                  build_input(
+                    args,
+                    unquote(Macro.escape(trigger.action_input || %{})),
+                    unquote(Macro.escape(trigger.read_metadata)),
+                    target_record
+                  )
 
-              :ok
+                unquote(resource)
+                |> Ash.ActionInput.new()
+                |> Ash.ActionInput.set_tenant(tenant)
+                |> Ash.ActionInput.set_context(
+                  if unquote(trigger.shared_context?) do
+                    %{shared: %{private: %{ash_oban?: true}}}
+                  else
+                    %{private: %{ash_oban?: true}}
+                  end
+                )
+                |> Ash.ActionInput.for_action(
+                  unquote(trigger.action),
+                  input,
+                  authorize?: authorize?,
+                  actor: actor,
+                  domain: unquote(domain),
+                  skip_unknown_inputs: Map.keys(input)
+                )
+                |> Ash.run_action!()
+
+                :ok
+              end
 
             {:error, error} ->
               raise Ash.Error.to_ash_error(error)
           end
         end
 
-        defp build_input(args, action_input, read_metadata) do
+        defp build_input(args, action_input, read_metadata, target_record \\ nil) do
           primary_key = Map.take(args, ["primary_key"])
 
           metadata = if is_nil(read_metadata), do: %{}, else: %{metadata: args["metadata"]}
 
-          metadata
-          |> Map.merge(args["action_arguments"] || %{})
-          |> Map.merge(action_input)
-          |> Map.merge(primary_key)
+          input =
+            metadata
+            |> Map.merge(args["action_arguments"] || %{})
+            |> Map.merge(action_input)
+            |> Map.merge(primary_key)
+
+          # For triggers with target option, add the target record to the input
+          if target_record do
+            Map.put(input, :target, target_record)
+          else
+            input
+          end
         end
       end
     end

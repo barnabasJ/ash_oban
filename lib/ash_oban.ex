@@ -46,7 +46,8 @@ defmodule AshOban do
             on_error: atom,
             on_error_fails_job?: boolean(),
             shared_context?: boolean(),
-            use_tenant_from_record?: boolean()
+            use_tenant_from_record?: boolean(),
+            target: module() | nil
           }
 
     defstruct [
@@ -88,6 +89,7 @@ defmodule AshOban do
       :log_errors?,
       :shared_context?,
       :use_tenant_from_record?,
+      :target,
       :__identifier__,
       :__spark_metadata__
     ]
@@ -324,6 +326,37 @@ defmodule AshOban do
         the worker action still runs with the correct tenant context for each individual record.
 
         If not specified, inherits the global `use_tenant_from_record?` setting from the `oban` section.
+        """
+      ],
+      target: [
+        type: :module,
+        doc: """
+        The target resource module to query for this trigger. When specified,
+        the scheduler will query this resource instead of the resource where
+        the trigger is defined. This allows triggers to react to changes in
+        different resources (either within the same domain or across domains).
+
+        The target resource must be a valid Ash resource with a compatible
+        primary key type. The action will still be executed on the resource
+        where the trigger is defined.
+
+        ## Example
+
+            oban do
+              triggers do
+                trigger :react_to_low_stock do
+                  target MyApp.Inventory.Product
+                  action :notify_low_stock
+                  where expr(stock_level < 10)
+                  scheduler_cron "*/5 * * * *"
+                end
+              end
+            end
+
+        In this example, the trigger is defined in the Orders domain but queries
+        products from the Inventory domain. The scheduler will query
+        `MyApp.Inventory.Product` records, but the `:notify_low_stock` action
+        will be executed on the resource where the trigger is defined.
         """
       ],
       worker_opts: [
@@ -612,7 +645,8 @@ defmodule AshOban do
     imports: [AshOban.Changes.BuiltinChanges],
     verifiers: [
       AshOban.Verifiers.VerifyModuleNames,
-      AshOban.Verifiers.VerifyUseTenantFromRecord
+      AshOban.Verifiers.VerifyUseTenantFromRecord,
+      AshOban.Verifiers.VerifyTarget
     ],
     transformers: [
       AshOban.Transformers.SetDefaults,
@@ -715,28 +749,80 @@ defmodule AshOban do
   end
 
   @doc """
-  Runs a specific trigger for the record provided.
+  Runs a specific trigger for a record.
+
+  ## Usage
+
+  For regular triggers (same resource):
+
+      AshOban.run_trigger(product, :process_low_stock)
+
+  For triggers with a target resource (different from trigger's resource):
+
+      # Trigger defined on Order, but targets Product records
+      AshOban.run_trigger(Order, :notify_low_stock, target: product)
 
   ## Options
 
-  Options are passed through to `build_trigger/3` check its documentation
-  for the possible values
+  - `:target` - The target record to process (for triggers with target option)
+  - Other options are passed through to `build_trigger/3`
   """
-  def run_trigger(record, trigger, opts \\ []) do
+  def run_trigger(record_or_resource, trigger_name_or_struct, opts \\ [])
+
+  def run_trigger(resource, trigger_name, opts)
+      when is_atom(resource) and is_atom(trigger_name) do
+    target = Keyword.fetch!(opts, :target)
+    trigger = AshOban.Info.oban_trigger(resource, trigger_name)
+
+    unless trigger do
+      raise ArgumentError,
+            "Trigger #{inspect(trigger_name)} not found on resource #{inspect(resource)}"
+    end
+
+    run_trigger(target, trigger, Keyword.delete(opts, :target))
+  end
+
+  def run_trigger(record, trigger, opts) do
     record
     |> build_trigger(trigger, opts)
     |> Oban.insert!()
   end
 
   @doc """
-  Runs a specific trigger for the records provided.
+  Runs a specific trigger for multiple records.
+
+  ## Usage
+
+  For regular triggers (same resource):
+
+      AshOban.run_triggers([product1, product2], :process_low_stock)
+
+  For triggers with a target resource (different from trigger's resource):
+
+      # Trigger defined on Order, but targets Product records
+      AshOban.run_triggers(Order, :notify_low_stock, targets: [product1, product2])
 
   ## Options
 
-  Options are passed through to `build_trigger/3` check its documentation
-  for the possible values
+  - `:targets` - The target records to process (for triggers with target option)
+  - Other options are passed through to `build_trigger/3`
   """
-  def run_triggers(records, trigger, opts \\ []) do
+  def run_triggers(records_or_resource, trigger_name_or_struct, opts \\ [])
+
+  def run_triggers(resource, trigger_name, opts)
+      when is_atom(resource) and is_atom(trigger_name) do
+    targets = Keyword.fetch!(opts, :targets)
+    trigger = AshOban.Info.oban_trigger(resource, trigger_name)
+
+    unless trigger do
+      raise ArgumentError,
+            "Trigger #{inspect(trigger_name)} not found on resource #{inspect(resource)}"
+    end
+
+    run_triggers(targets, trigger, Keyword.delete(opts, :targets))
+  end
+
+  def run_triggers(records, trigger, opts) do
     jobs =
       records
       |> Enum.map(&build_trigger(&1, trigger, opts))
@@ -823,16 +909,37 @@ defmodule AshOban do
           args
       end
 
-    %{
-      primary_key: validate_primary_key(Map.take(record, primary_key), resource),
-      metadata: metadata,
-      action_arguments: opts[:action_arguments] || %{},
-      tenant: tenant
-    }
-    |> AshOban.store_actor(opts[:actor], trigger.actor_persister)
-    |> then(&Map.merge(extra_args, &1))
-    |> then(&Map.merge(opts[:args] || %{}, &1))
-    |> trigger.worker.new(oban_job_opts)
+    args =
+      %{
+        primary_key: validate_primary_key(Map.take(record, primary_key), resource),
+        metadata: metadata,
+        action_arguments: opts[:action_arguments] || %{},
+        tenant: tenant
+      }
+      |> AshOban.store_actor(opts[:actor], trigger.actor_persister)
+      |> then(&Map.merge(extra_args, &1))
+      |> then(&Map.merge(opts[:args] || %{}, &1))
+
+    # For triggers with target option, add metadata to help worker identify resources
+    # The record's resource might be different from where the trigger is defined
+    args =
+      if trigger.target && trigger.target == resource do
+        # Target trigger: record is from target resource, trigger defined elsewhere
+        # Convert primary_key map to string keys for proper JSON serialization
+        target_primary_key =
+          args.primary_key
+          |> Enum.map(fn {k, v} -> {to_string(k), v} end)
+          |> Map.new()
+
+        Map.merge(args, %{
+          "target_resource" => inspect(resource),
+          "target_primary_key" => target_primary_key
+        })
+      else
+        args
+      end
+
+    trigger.worker.new(args, oban_job_opts)
   end
 
   defp validate_primary_key(map, resource) do
