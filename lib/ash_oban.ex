@@ -872,11 +872,15 @@ defmodule AshOban do
     args =
       if trigger.target && trigger.target == resource do
         # Cross-domain trigger: record is from target, trigger defined elsewhere
-        # Note: We don't have direct access to the trigger_resource here,
-        # but the worker can look it up from the trigger configuration
+        # Convert primary_key map to string keys for proper JSON serialization
+        target_primary_key =
+          args.primary_key
+          |> Enum.map(fn {k, v} -> {to_string(k), v} end)
+          |> Map.new()
+
         Map.merge(args, %{
           "target_resource" => inspect(resource),
-          "target_primary_key" => args.primary_key
+          "target_primary_key" => target_primary_key
         })
       else
         args

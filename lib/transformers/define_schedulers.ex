@@ -923,49 +923,113 @@ defmodule AshOban.Transformers.DefineSchedulers do
                 unquote(trigger.debug?)
               )
 
-              input =
-                build_input(
-                  args,
-                  unquote(Macro.escape(trigger.action_input || %{})),
-                  unquote(Macro.escape(trigger.read_metadata))
+              # For cross-domain triggers, read the target record
+              target_record =
+                if args["target_resource"] && args["target_primary_key"] do
+                  target_resource = Module.concat([args["target_resource"]])
+                  target_primary_key = args["target_primary_key"]
+
+                  target_domain =
+                    unquote(
+                      if trigger.target do
+                        Ash.Resource.Info.domain(trigger.target)
+                      else
+                        nil
+                      end
+                    )
+
+                  try do
+                    case Ash.get(target_resource, target_primary_key,
+                           authorize?: authorize?,
+                           actor: actor,
+                           tenant: tenant,
+                           domain: target_domain
+                         ) do
+                      {:ok, record} ->
+                        record
+
+                      {:error, %Ash.Error.Query.NotFound{}} ->
+                        nil
+
+                      {:error, error} ->
+                        raise Ash.Error.to_ash_error(error)
+                    end
+                  rescue
+                    error in [Ash.Error.Invalid] ->
+                      case error do
+                        %{errors: [%Ash.Error.Query.NotFound{} | _]} ->
+                          nil
+
+                        _ ->
+                          reraise error, __STACKTRACE__
+                      end
+                  end
+                else
+                  nil
+                end
+
+              # If this is a cross-domain trigger and the target record no longer exists, cancel the job
+              if args["target_resource"] && is_nil(target_record) do
+                AshOban.debug(
+                  "Target record no longer exists for #{unquote(inspect(resource))}.#{unquote(trigger.name)}",
+                  unquote(trigger.debug?)
                 )
 
-              unquote(resource)
-              |> Ash.ActionInput.new()
-              |> Ash.ActionInput.set_tenant(tenant)
-              |> Ash.ActionInput.set_context(
-                if unquote(trigger.shared_context?) do
-                  %{shared: %{private: %{ash_oban?: true}}}
-                else
-                  %{private: %{ash_oban?: true}}
-                end
-              )
-              |> Ash.ActionInput.for_action(
-                unquote(trigger.action),
-                input,
-                authorize?: authorize?,
-                actor: actor,
-                domain: unquote(domain),
-                skip_unknown_inputs: Map.keys(input)
-              )
-              |> Ash.run_action!()
+                {:cancel, :trigger_no_longer_applies}
+              else
+                input =
+                  build_input(
+                    args,
+                    unquote(Macro.escape(trigger.action_input || %{})),
+                    unquote(Macro.escape(trigger.read_metadata)),
+                    target_record
+                  )
 
-              :ok
+                unquote(resource)
+                |> Ash.ActionInput.new()
+                |> Ash.ActionInput.set_tenant(tenant)
+                |> Ash.ActionInput.set_context(
+                  if unquote(trigger.shared_context?) do
+                    %{shared: %{private: %{ash_oban?: true}}}
+                  else
+                    %{private: %{ash_oban?: true}}
+                  end
+                )
+                |> Ash.ActionInput.for_action(
+                  unquote(trigger.action),
+                  input,
+                  authorize?: authorize?,
+                  actor: actor,
+                  domain: unquote(domain),
+                  skip_unknown_inputs: Map.keys(input)
+                )
+                |> Ash.run_action!()
+
+                :ok
+              end
 
             {:error, error} ->
               raise Ash.Error.to_ash_error(error)
           end
         end
 
-        defp build_input(args, action_input, read_metadata) do
+        defp build_input(args, action_input, read_metadata, target_record \\ nil) do
           primary_key = Map.take(args, ["primary_key"])
 
           metadata = if is_nil(read_metadata), do: %{}, else: %{metadata: args["metadata"]}
 
-          metadata
-          |> Map.merge(args["action_arguments"] || %{})
-          |> Map.merge(action_input)
-          |> Map.merge(primary_key)
+          input =
+            metadata
+            |> Map.merge(args["action_arguments"] || %{})
+            |> Map.merge(action_input)
+            |> Map.merge(primary_key)
+
+          # For cross-domain triggers, add the target record to the input
+          if target_record do
+            Map.put(input, :target, target_record)
+          else
+            input
+          end
         end
       end
     end
