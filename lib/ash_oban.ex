@@ -1385,7 +1385,6 @@ defmodule AshOban do
         [queue: queue]
         |> Keyword.merge(
           Keyword.take(opts, [
-            :queue,
             :with_limit,
             :with_recursion,
             :with_safety,
