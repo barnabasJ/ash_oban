@@ -337,6 +337,40 @@ defmodule AshObanTest do
       refute_receive {:tenant, _}
     end
 
+    test "a scheduled action can be run manually with additional arguments and job options" do
+      AshOban.run_scheduled_action(Triggered, :say_hello,
+        action_arguments: %{target: "Ash"},
+        priority: 0
+      )
+
+      assert [job] =
+               all_enqueued(worker: Triggered.AshOban.ActionWorker.SayHello)
+
+      assert job.args["action_arguments"] == %{"target" => "Ash"}
+      assert job.priority == 0
+    end
+
+    test "a scheduled action can be run manually for one tenant" do
+      AshOban.run_scheduled_action(Triggered, :notify_each_tenant, tenant: 2)
+
+      assert [job] =
+               all_enqueued(worker: Triggered.AshOban.ActionWorker.NotifyEachTenant)
+
+      assert job.args["tenant"] == 2
+      assert %{success: 1} = Oban.drain_queue(queue: :triggered_notify_each_tenant)
+      assert_receive {:tenant, 2}
+      refute_receive {:tenant, 1}
+      refute_receive {:tenant, 3}
+    end
+
+    test "running an unknown scheduled action raises a useful error" do
+      assert_raise ArgumentError,
+                   "No scheduled action named :unknown found for resource AshOban.Test.Triggered",
+                   fn ->
+                     AshOban.run_scheduled_action(Triggered, :unknown)
+                   end
+    end
+
     test "disabling peer mode when plugins are disabled" do
       config = AshOban.config([Domain], [plugins: []], require?: false)
       assert config[:peer] == false
@@ -387,10 +421,9 @@ defmodule AshObanTest do
     end
 
     test "scheduled action with default_actor uses it when no actor is supplied (no persister required)" do
-      AshOban.Test.schedule_and_run_triggers({Triggered, :send_default_actor},
-        scheduled_actions?: true
-      )
+      AshOban.run_scheduled_action(Triggered, :send_default_actor)
 
+      assert %{success: 1} = Oban.drain_queue(queue: :triggered_say_hello)
       assert_receive {:actor, %AshOban.Test.ActorPersister.FakeActor{id: 77}}
     end
 

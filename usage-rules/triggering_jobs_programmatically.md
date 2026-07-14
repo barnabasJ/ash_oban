@@ -25,6 +25,12 @@ AshOban.run_trigger(record, :process_data)
 # Run a trigger for multiple records
 AshOban.run_triggers(records, :process_data)
 
-# Schedule a trigger or scheduled action
+# Run a scheduled action immediately instead of waiting for its cron schedule
+AshOban.run_scheduled_action(MyApp.Resource, :daily_report,
+  action_arguments: %{date: Date.utc_today()},
+  actor: current_user
+)
+
+# Run a trigger's scheduler to enqueue jobs for all matching records
 AshOban.schedule(MyApp.Resource, :process_data, actor: current_user)
 ```

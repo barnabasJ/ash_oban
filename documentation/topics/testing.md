@@ -206,3 +206,17 @@ AshOban.run_trigger(record, :process,
 # Then drain queues to execute it
 AshOban.Test.schedule_and_run_triggers(MyApp.Invoice)
 ```
+
+### Running a Scheduled Action Immediately
+
+Use `AshOban.run_scheduled_action/3` to enqueue a scheduled action without
+waiting for its cron schedule:
+
+```elixir
+AshOban.run_scheduled_action(MyApp.Report, :generate_daily_summary,
+  action_arguments: %{date: ~D[2026-07-14]},
+  actor: %MyApp.User{id: 1}
+)
+
+Oban.drain_queue(queue: :report_generate_daily_summary)
+```

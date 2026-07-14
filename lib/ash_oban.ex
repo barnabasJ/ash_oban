@@ -868,12 +868,9 @@ defmodule AshOban do
           AshOban.Info.oban_scheduled_action(resource, name)
     end
     |> case do
-      %AshOban.Schedule{worker: worker} = schedule ->
-        %{
-          action_arguments: opts[:action_arguments] || %{}
-        }
-        |> store_actor(opts[:actor], schedule.actor_persister)
-        |> worker.new()
+      %AshOban.Schedule{} = schedule ->
+        resource
+        |> build_scheduled_action(schedule, Keyword.take(opts, [:actor, :action_arguments]))
         |> Oban.insert!()
 
       %AshOban.Trigger{scheduler: scheduler} = trigger ->
@@ -885,6 +882,81 @@ defmodule AshOban do
       _ ->
         raise ArgumentError, "Invalid trigger or scheduled action: #{inspect(trigger)}"
     end
+  end
+
+  @doc """
+  Runs a specific scheduled action for the resource provided.
+
+  ## Options
+
+  Options are passed through to `build_scheduled_action/3`; check its documentation
+  for the possible values.
+  """
+  def run_scheduled_action(resource, scheduled_action, opts \\ []) do
+    resource
+    |> build_scheduled_action(scheduled_action, opts)
+    |> Oban.insert!()
+  end
+
+  @doc """
+  Builds a specific scheduled action for the resource provided, but does not insert it into the database.
+
+  ## Options
+
+  - `:scope` - a scope to extract actor and tenant from. See `Ash.Scope.to_opts/2`.
+  - `:actor` - the actor to set on the job. Requires configuring an actor persister.
+  - `:tenant` - the tenant to run the scheduled action for. When omitted, the scheduled
+    action's configured tenants are used.
+  - `:action_arguments` - additional arguments to merge into the action invocation's arguments map.
+    Affects the uniqueness checks for the job.
+
+  All other options are passed through to `c:Oban.Worker.new/2`.
+  """
+  def build_scheduled_action(resource, scheduled_action, opts \\ []) do
+    {scope, opts} = Keyword.pop(opts, :scope)
+
+    opts =
+      if scope do
+        Ash.Scope.to_opts(scope, opts)
+      else
+        opts
+      end
+
+    {opts, oban_job_opts} =
+      Keyword.split(opts, [
+        :actor,
+        :tenant,
+        :action_arguments,
+        :authorize?,
+        :context,
+        :tracer
+      ])
+
+    scheduled_action =
+      case scheduled_action do
+        %AshOban.Schedule{} = scheduled_action ->
+          scheduled_action
+
+        name when is_atom(name) ->
+          AshOban.Info.oban_scheduled_action(resource, name) ||
+            raise ArgumentError,
+                  "No scheduled action named #{inspect(name)} found for resource #{inspect(resource)}"
+      end
+
+    args = %{
+      action_arguments: opts[:action_arguments] || %{}
+    }
+
+    args =
+      if Keyword.has_key?(opts, :tenant) do
+        Map.put(args, :tenant, opts[:tenant])
+      else
+        args
+      end
+
+    args
+    |> store_actor(opts[:actor], scheduled_action.actor_persister)
+    |> scheduled_action.worker.new(oban_job_opts)
   end
 
   @spec authorize? :: boolean

@@ -288,7 +288,8 @@ before the resource that references it. It is only used when no actor is
 supplied via job args. The precedence is:
 
 1. Actor supplied at schedule time (via `AshOban.schedule/3`, `AshOban.run_trigger/3`,
-   or a changeset context) and round-tripped through the configured `actor_persister`
+   `AshOban.run_scheduled_action/3`, or a changeset context) and round-tripped through
+   the configured `actor_persister`
 2. The `default_actor` configured on the trigger / scheduled action
 3. `nil`
 
